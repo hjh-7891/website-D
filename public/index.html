@@ -193,6 +193,7 @@
     transition:border-color .18s,transform .18s,background .18s,box-shadow .18s;
     animation:rowIn .32s cubic-bezier(.2,.7,.3,1) backwards;
     cursor:pointer;
+    position:relative;overflow:hidden;
   }
   @keyframes rowIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
   .row:hover{
@@ -260,13 +261,33 @@
   .dl svg{width:14px;height:14px}
   .dl:hover{background:var(--accent);border-color:var(--accent);color:#07110c}
   .dl:active{transform:scale(.96)}
+
+  /* 下载进度：行底部细条 + 按钮内百分比 + 大小位置换速度 */
+  .prog{
+    position:absolute;left:0;right:0;bottom:0;height:3px;
+    opacity:0;transition:opacity .2s;pointer-events:none;
+  }
+  .prog i{
+    display:block;height:100%;width:0;
+    background:linear-gradient(90deg,#2ee6a8,#8de6ff);
+    box-shadow:0 0 12px rgba(46,230,168,.55);
+    transition:width .18s linear;
+  }
+  .row.dling .prog{opacity:1}
+  .row.dling{border-color:rgba(46,230,168,.55)}
+  .dl .pct{display:none;font-variant-numeric:tabular-nums;min-width:34px;text-align:center}
+  .dl.dling .lbl{display:none}
+  .dl.dling .pct{display:inline}
+  .dl.dling{background:rgba(46,230,168,.24);border-color:rgba(46,230,168,.55);color:#d9fff1}
+  .fsize.speed{color:#8de6ff}
+
   @media (max-width:600px){
     .row{grid-template-columns:40px minmax(0,1fr) auto;gap:11px;padding:11px 12px}
     .fico{width:40px;height:40px;border-radius:10px}
     .fsize{display:none}
     .fver{display:none}
     .dl{padding:7px 10px}
-    .dl span{display:none}
+    .dl .lbl{display:none}
   }
 
   /* ===== 空态 / 加载 ===== */
@@ -399,7 +420,7 @@
   <!-- ===== 页脚 ===== -->
   <footer class="foot">
     <div class="who">
-      <b>新力 | 杨博骞</b><i></i><span>文件下载站 v1.1.0</span><i></i><span class="cp">© 2026 保留所有权利</span>
+      <b>新力 | 杨博骞</b><i></i><span>文件下载站 v1.2.0</span><i></i><span class="cp">© 2026 保留所有权利</span>
     </div>
     <div>数据源：<span id="dataSource">—</span></div>
   </footer>
@@ -414,12 +435,9 @@ window.SITE = {
   updated: "2026-11-28",
   base: "files/",
   files: [
-    { name: "存档修改器 [2.0].exe", size: 57, mtime: "2026-11-28" },
     { name: "打字游戏-本地版.html", size: 471417, mtime: "2026-11-27" },
     { name: "英语 人教版 七年级 上册 2024版.pdf", size: 14180637, mtime: "2026-11-01" },
-    { name: "游戏修改器 v1.2.3.exe", size: 81, mtime: "2026-11-28" },
     { name: "语文 统编版 七年级 上册 2024版.pdf", size: 9530539, mtime: "2026-10-31" },
-    { name: "CheatEngine 7.4.ct", size: 46, mtime: "2026-11-28" },
     { name: "TypingBot-v2.0.1-Beta.zip", size: 332512, mtime: "2026-11-28" }
   ]
 };
@@ -674,9 +692,10 @@ window.SITE = {
         '</div>' +
         '<div class="fver' + (ver ? '' : ' empty') + '">' + (ver ? esc(ver.label) : '—') + '</div>' +
         '<div class="fsize">' + kb(f.size) + '</div>' +
-        '<a class="dl" href="' + esc(f.url) + '" download="' + esc(f.name) + '">' +
-          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 4v11m0 0l-4-4m4 4l4-4"/><path d="M5 19h14"/></svg><span>下载</span>' +
+        '<a class="dl" data-i="' + state.files.indexOf(f) + '" href="' + esc(f.url) + '" download="' + esc(f.name) + '">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 4v11m0 0l-4-4m4 4l4-4"/><path d="M5 19h14"/></svg><span class="lbl">下载</span><span class="pct"></span>' +
         '</a>' +
+        '<div class="prog"><i></i></div>' +
       '</div>';
     });
     list.innerHTML = html;
@@ -749,16 +768,126 @@ window.SITE = {
     render();
   });
 
+  /* ============ 下载：进度 + 实时速度 ============ */
+  var dlState = null;
+
+  function saveBlob(blob, name) {
+    var u = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = u; a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(u); }, 2000);
+  }
+
+  function nativeDownload(f) {
+    var a = document.createElement('a');
+    a.href = f.url; a.download = f.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  function startDownload(f, row, btn) {
+    if (dlState) {
+      // 只有按钮确实停在“下载中”才算用户想取消，避免连点或幽灵点击误取消
+      if (dlState.i === Number(row.dataset.i) && btn.classList.contains('dling')) { dlState.ctl.abort(); return; }
+      toast('正在下载「' + dlState.name + '」，完成后再点');
+      return;
+    }
+
+    var i = Number(row.dataset.i);
+
+    // 超大文件不在内存里缓存，直接交给浏览器下载，避免占内存
+    if ((f.size || 0) > 200 * 1024 * 1024) {
+      nativeDownload(f);
+      toast('大文件已交给浏览器直接下载');
+      return;
+    }
+
+    var pct = btn.querySelector('.pct');
+    var sizeEl = row.querySelector('.fsize');
+    var bar = row.querySelector('.prog i');
+    var ctl = new AbortController();
+    var origSize = sizeEl ? sizeEl.textContent : '';
+    var received = 0, total = f.size || 0, t0 = performance.now(), lastT = t0, lastB = 0;
+
+    dlState = { i: i, name: f.name, ctl: ctl };
+    btn.classList.add('dling');
+    row.classList.add('dling');
+    pct.textContent = '0%';
+
+    function done() {
+      dlState = null;
+      btn.classList.remove('dling');
+      row.classList.remove('dling');
+      pct.textContent = '';
+      if (bar) bar.style.width = '0%';
+      if (sizeEl) { sizeEl.textContent = origSize; sizeEl.classList.remove('speed'); }
+    }
+
+    fetch(f.url, { signal: ctl.signal, cache: 'no-store' })
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        var len = Number(r.headers.get('content-length'));
+        if (len > 0) total = len;
+        if (!r.body || !r.body.getReader) throw new Error('no-stream');
+        if (sizeEl) sizeEl.classList.add('speed');
+        var reader = r.body.getReader();
+        var chunks = [];
+        function pump() {
+          return reader.read().then(function (res) {
+            if (res.done) return;
+            chunks.push(res.value);
+            received += res.value.length;
+            var now = performance.now();
+            if (now - lastT >= 240) {
+              var sp = (received - lastB) / Math.max((now - lastT) / 1000, 0.001);
+              lastB = received; lastT = now;
+              if (sizeEl) sizeEl.textContent = kb(sp) + '/s';
+            }
+            var p = total ? Math.min(99, Math.round(received / total * 100)) : 0;
+            pct.textContent = total ? p + '%' : kb(received);
+            if (bar) bar.style.width = (total ? p : Math.min(92, received / 1048576 * 2)) + '%';
+            return pump();
+          });
+        }
+        return pump().then(function () { return chunks; });
+      })
+      .then(function (chunks) {
+        var blob = new Blob(chunks);
+        var secs = Math.max((performance.now() - t0) / 1000, 0.001);
+        saveBlob(blob, f.name);
+        toast('已保存「' + f.name + '」· 平均 ' + kb(received / secs) + '/s');
+        done();
+      })
+      .catch(function (err) {
+        done();
+        if (err && err.name === 'AbortError') { toast('已取消下载'); return; }
+        nativeDownload(f);               // 不支持流 / 跨域时退回浏览器原生下载
+        toast('已改用浏览器直接下载');
+      });
+  }
+
   $('list').addEventListener('click', function (e) {
     var row = e.target.closest('.row');
     if (!row) return;
-    if (e.target.closest('.dl')) return; // 下载按钮走原生下载
     var f = state.files[Number(row.dataset.i)];
     if (!f) return;
+
+    var btn = e.target.closest('.dl');
+    if (btn) {
+      e.preventDefault();
+      startDownload(f, row, btn);
+      return;
+    }
+
     var abs = new URL(f.url, location.href).href;
-    var done = function () { toast('已复制下载链接'); };
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(abs).then(done).catch(function () { toast(abs); });
+      navigator.clipboard.writeText(abs)
+        .then(function () { toast('已复制下载链接'); })
+        .catch(function () { toast(abs); });
     } else {
       toast(abs);
     }
