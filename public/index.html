@@ -184,7 +184,7 @@
 
   .row{
     display:grid;
-    grid-template-columns:44px minmax(0,1fr) auto auto;
+    grid-template-columns:44px minmax(0,1fr) 86px auto auto;
     align-items:center;gap:13px;
     padding:11px 14px;
     background:linear-gradient(180deg, rgba(255,255,255,.028), rgba(255,255,255,.012));
@@ -218,6 +218,16 @@
   .fico[data-kind="video"]{color:#ff7a8a;background:rgba(255,122,138,.10);border-color:rgba(255,122,138,.22)}
   .fico[data-kind="code"]{color:#9affd8;background:rgba(154,255,216,.10);border-color:rgba(154,255,216,.22)}
   .fico[data-kind="app"]{color:#c7d3e6;background:rgba(199,211,230,.09);border-color:rgba(199,211,230,.20)}
+  .fico[data-kind="mod"]{color:#ffb8f0;background:rgba(255,140,235,.10);border-color:rgba(255,140,235,.24)}
+
+  .fver{
+    font-family:var(--font-mono);font-size:12.2px;
+    white-space:nowrap;text-align:center;
+    padding:3px 8px;border-radius:7px;
+    color:#ffd8f6;background:rgba(255,140,235,.08);
+    border:1px solid rgba(255,140,235,.20);
+  }
+  .fver.empty{color:var(--ink-3);background:transparent;border-color:transparent}
 
   .fmeta{min-width:0}
   .fname{
@@ -254,6 +264,7 @@
     .row{grid-template-columns:40px minmax(0,1fr) auto;gap:11px;padding:11px 12px}
     .fico{width:40px;height:40px;border-radius:10px}
     .fsize{display:none}
+    .fver{display:none}
     .dl{padding:7px 10px}
     .dl span{display:none}
   }
@@ -351,6 +362,7 @@
       <button type="button" class="chip" data-kind="media" aria-pressed="false">音视频</button>
       <button type="button" class="chip" data-kind="code" aria-pressed="false">代码</button>
       <button type="button" class="chip" data-kind="app" aria-pressed="false">程序</button>
+      <button type="button" class="chip" data-kind="mod" aria-pressed="false">修改器</button>
     </div>
 
     <div class="tools">
@@ -363,6 +375,7 @@
           <button type="button" role="menuitemradio" data-sort="mtime" aria-checked="true">最近更新</button>
           <button type="button" role="menuitemradio" data-sort="name" aria-checked="false">文件名</button>
           <button type="button" role="menuitemradio" data-sort="size" aria-checked="false">文件大小</button>
+          <button type="button" role="menuitemradio" data-sort="ver" aria-checked="false">版本号</button>
         </div>
       </div>
       <button type="button" class="dir-btn" id="dirBtn" title="切换升序 / 降序" aria-label="切换排序方向">
@@ -386,7 +399,7 @@
   <!-- ===== 页脚 ===== -->
   <footer class="foot">
     <div class="who">
-      <b>新力 | 杨博骞</b><i></i><span>文件下载站 v1.0.0</span><i></i><span class="cp">© 2026 保留所有权利</span>
+      <b>新力 | 杨博骞</b><i></i><span>文件下载站 v1.1.0</span><i></i><span class="cp">© 2026 保留所有权利</span>
     </div>
     <div>数据源：<span id="dataSource">—</span></div>
   </footer>
@@ -398,14 +411,16 @@
 <script id="siteData">
 window.SITE = {
   title: "文件下载站",
-  updated: "2026-11-27",
+  updated: "2026-11-28",
   base: "files/",
   files: [
-    { name: "使用说明.txt", size: 140, mtime: "2026-11-27" },
-    { name: "示例包.zip", size: 196, mtime: "2026-11-27" },
-    { name: "示例脚本.js", size: 53, mtime: "2026-11-27" },
-    { name: "示例数据.csv", size: 70, mtime: "2026-11-27" },
-    { name: "示例图标.svg", size: 354, mtime: "2026-11-27" }
+    { name: "存档修改器 [2.0].exe", size: 57, mtime: "2026-11-28" },
+    { name: "打字游戏-本地版.html", size: 471417, mtime: "2026-11-27" },
+    { name: "英语 人教版 七年级 上册 2024版.pdf", size: 14180637, mtime: "2026-11-01" },
+    { name: "游戏修改器 v1.2.3.exe", size: 81, mtime: "2026-11-28" },
+    { name: "语文 统编版 七年级 上册 2024版.pdf", size: 9530539, mtime: "2026-10-31" },
+    { name: "CheatEngine 7.4.ct", size: 46, mtime: "2026-11-28" },
+    { name: "TypingBot-v2.0.1-Beta.zip", size: 332512, mtime: "2026-11-28" }
   ]
 };
 </script>
@@ -452,14 +467,34 @@ window.SITE = {
     return i > 0 ? String(name).slice(i + 1).toLowerCase() : '';
   }
 
+  /* 修改器：文件名带这些词，或 Cheat Engine 的 .ct 表 */
+  var MOD_RE = /(修改器|修改工具|作弊器|作弊表|作弊菜单|金手指|内置菜单|mod菜单|存档修改|trainer|cheat|speedhack|artmoney|we?mod)/i;
+
+  function isMod(name) {
+    return MOD_RE.test(name) || /\.ct$/i.test(name);
+  }
+
   function kindOf(name) {
+    if (isMod(name)) return 'mod';
     var e = extOf(name);
     for (var k in KIND) { if (KIND[k].indexOf(e) > -1) return k; }
     return 'other';
   }
 
+  /* 从文件名读版本号：v1.2 / ver2.0 / 版本1.4.3 / [1.2] / (v2) / 纯 7.4 */
+  function parseVersion(name) {
+    var s = String(name);
+    var m = s.match(/(?:^|[^a-z0-9])(?:v|ver|version|版本)\s*[.:]?\s*(\d+(?:[._]\d+){0,3})/i);
+    if (!m) m = s.match(/[\[\(【〔]\s*(?:v|ver)?\s*(\d+(?:[._]\d+){0,3})\s*[\]\)】〕]/i);
+    if (!m) m = s.match(/(\d+\.\d+(?:\.\d+){0,2})/);
+    if (!m) return null;
+    var nums = m[1].split(/[._]/).map(Number).filter(function (n) { return !isNaN(n); });
+    if (!nums.length) return null;
+    return { label: 'v' + m[1].replace(/_/g, '.'), nums: nums };
+  }
+
   function kindLabel(k) {
-    return ({ doc: 'DOC', sheet: 'XLS', slide: 'PPT', image: 'IMG', zip: 'ZIP', audio: 'AUD', video: 'VID', code: 'CODE', app: 'APP' })[k] || 'FILE';
+    return ({ doc: 'DOC', sheet: 'XLS', slide: 'PPT', image: 'IMG', zip: 'ZIP', audio: 'AUD', video: 'VID', code: 'CODE', app: 'APP', mod: 'MOD' })[k] || 'FILE';
   }
 
   function iconSvg(kind) {
@@ -472,7 +507,8 @@ window.SITE = {
       audio: '<path d="M9 17V7l10-2v10"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="15" r="3"/>',
       video: '<rect x="3" y="5" width="13" height="14" rx="2"/><path d="M16 9l5-3v12l-5-3"/>',
       code: '<path d="M9 7L4 12l5 5M15 7l5 5-5 5"/>',
-      app: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16M10 10v10"/>'
+      app: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16M10 10v10"/>',
+      mod: '<path d="M14.5 3.5a4.5 4.5 0 0 0 5.9 5.9L13 16.8l-2.8-2.8 7.3-7.3z"/><path d="M10.2 14 4 20.2"/><path d="M5 5.5l3 1.5-1.5 3"/>'
     };
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
       (p[kind] || '<path d="M6 3h8l4 4v14H6z"/><path d="M13 3v5h5"/>') + '</svg>';
@@ -568,6 +604,16 @@ window.SITE = {
       var r = 0;
       if (state.sort === 'name') r = a.name.localeCompare(b.name, 'zh-Hans-CN');
       else if (state.sort === 'size') r = a.size - b.size;
+      else if (state.sort === 'ver') {
+        var va = parseVersion(a.name), vb = parseVersion(b.name);
+        if (va && vb) {
+          for (var i = 0; i < Math.max(va.nums.length, vb.nums.length); i++) {
+            var d = (va.nums[i] || 0) - (vb.nums[i] || 0);
+            if (d) { r = d; break; }
+          }
+          if (!r) r = a.name.localeCompare(b.name, 'zh-Hans-CN');
+        } else r = (va ? 1 : 0) - (vb ? 1 : 0);
+      }
       else r = String(a.mtime).localeCompare(String(b.mtime)) || a.name.localeCompare(b.name, 'zh-Hans-CN');
       return state.desc ? -r : r;
     });
@@ -616,6 +662,7 @@ window.SITE = {
     var html = '';
     rows.forEach(function (f, i) {
       var k = kindOf(f.name);
+      var ver = parseVersion(f.name);
       var delay = Math.min(i, 12) * 22;
       html += '<div class="row" data-i="' + state.files.indexOf(f) + '" tabindex="0" style="animation-delay:' + delay + 'ms" role="button" aria-label="' + esc(f.name) + '，点击复制下载链接">' +
         '<div class="fico" data-kind="' + k + '">' + iconSvg(k) + '</div>' +
@@ -625,6 +672,7 @@ window.SITE = {
             (f.mtime ? '<span>' + esc(f.mtime) + '</span>' : '') +
           '</span>' +
         '</div>' +
+        '<div class="fver' + (ver ? '' : ' empty') + '">' + (ver ? esc(ver.label) : '—') + '</div>' +
         '<div class="fsize">' + kb(f.size) + '</div>' +
         '<a class="dl" href="' + esc(f.url) + '" download="' + esc(f.name) + '">' +
           '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 4v11m0 0l-4-4m4 4l4-4"/><path d="M5 19h14"/></svg><span>下载</span>' +
